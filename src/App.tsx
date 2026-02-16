@@ -1,68 +1,121 @@
 import { useEffect, useMemo, useState } from "react";
 import Header from "./components/Header";
-import QuickAdd from "./components/QuickAdd";
 import TaskList from "./components/TaskList";
 import Habits from "./components/Habits";
 import TodayBoard from "./components/TodayBoard";
-import Stats from "./components/Stats";
 import Settings from "./components/Settings";
 
 import { getState, resetState, setState } from "./lib/db";
-import type { AppState, Task } from "./lib/types";
+import type { AppState } from "./lib/types";
 import { todayISO } from "./lib/date";
 import { seedHabits, seedTodayTasks } from "./lib/seed";
 
-function ensureSeed(state: AppState): AppState {
-  let changed = false;
+function buildFresh(today: string, prev?: AppState): AppState {
+  return {
+    version: 2,
+    lastDay: today,
+    tasks: seedTodayTasks(today),
+    habits: seedHabits(),
+    settings: prev?.settings ?? { notificationsEnabled: false }
+  };
+}
 
-  if (!Array.isArray(state.habits) || state.habits.length === 0) {
-    state.habits = seedHabits();
-    changed = true;
-  }
-  if (!Array.isArray(state.tasks) || state.tasks.length === 0) {
-    state.tasks = seedTodayTasks();
-    changed = true;
-  }
-  if (!state.streakDays) {
-    state.streakDays = {};
-    changed = true;
-  }
+function nowMinutes() {
+  const d = new Date();
+  return d.getHours() * 60 + d.getMinutes();
+}
 
-  return changed ? { ...state } : state;
+function canNotify() {
+  return typeof Notification !== "undefined" && Notification.permission === "granted";
+}
+
+function buildTodayBrief(tasks: { title: string; completedAt?: number }[], habits: { title: string; countToday: number; targetDaily: number }[]) {
+  const todoTasks = tasks.filter(t => !t.completedAt).map(t => `• ${t.title}`).slice(0, 6);
+  const todoHabits = habits
+    .filter(h => h.countToday < h.targetDaily)
+    .map(h => `• ${h.title}`)
+    .slice(0, 6);
+
+  const lines = [...todoTasks, ...todoHabits];
+  if (lines.length === 0) return "Tout est clean ✅";
+  return lines.join("\n");
 }
 
 export default function App() {
   const [state, setLocalState] = useState<AppState | null>(null);
   const today = todayISO();
 
-  useEffect(() => {
-    (async () => {
-      const seeded = ensureSeed(await getState());
-      setLocalState(seeded);
-      await setState(seeded);
-    })();
-  }, []);
-
   async function commit(next: AppState) {
     setLocalState(next);
     await setState(next);
   }
 
-  const todayTasks = useMemo(() => {
-    if (!state) return [];
-    return state.tasks
-      .filter((t) => t.scheduledFor === today)
-      .sort((a, b) => (a.completedAt ? 1 : 0) - (b.completedAt ? 1 : 0));
-  }, [state, today]);
+  // ✅ Hook 1: load + reset quotidien
+  useEffect(() => {
+    (async () => {
+      const saved = await getState();
 
-  const pinned = useMemo(() => todayTasks.filter((t) => t.pinned), [todayTasks]);
-  const blocks = useMemo(() => todayTasks.filter((t) => t.kind === "BLOCK"), [todayTasks]);
+      if (!saved.lastDay || saved.lastDay !== today) {
+        const fresh = buildFresh(today, saved);
+        await commit(fresh);
+        return;
+      }
 
-  const backlog = useMemo(() => {
-    if (!state) return [];
-    return state.tasks.filter((t) => t.scheduledFor !== today).slice(-30).reverse();
-  }, [state, today]);
+      setLocalState(saved);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [today]);
 
+  // ✅ Hook 2-3: memo toujours appelés (même si state null)
+  const tasks = useMemo(() => state?.tasks ?? [], [state]);
+  const habits = useMemo(() => state?.habits ?? [], [state]);
+
+  // ✅ Hook 4: notifs 9h/21h — toujours appelé, mais no-op si state null
+  useEffect(() => {
+    if (!state) return;
+    if (!state.settings.notificationsEnabled) return;
+    if (!canNotify()) return;
+
+    const mins = nowMinutes();
+    const inMorningWindow = mins >= 9 * 60 && mins <= 12 * 60;      // 09:00–12:00
+    const inNightWindow = mins >= 21 * 60 && mins <= 23 * 60 + 59;  // 21:00–23:59
+
+    // 9h brief
+    if (inMorningWindow && state.settings.lastDailyBriefDate !== today) {
+      const body = buildTodayBrief(tasks, habits);
+      new Notification("Life Robot — Aujourd’hui", { body });
+
+      // marque envoyé (sans casser l’ordre des hooks)
+      const next: AppState = {
+        ...state,
+        settings: { ...state.settings, lastDailyBriefDate: today }
+      };
+      commit(next);
+      return;
+    }
+
+    // 21h nudge
+    if (inNightWindow && state.settings.lastDailyNudgeDate !== today) {
+      const remainingTasks = tasks.filter(t => !t.completedAt).length;
+      const remainingHabits = habits.filter(h => h.countToday < h.targetDaily).length;
+
+      const body =
+        remainingTasks + remainingHabits === 0
+          ? "Tout est validé ✅ Dormez tôt."
+          : `Reste: ${remainingTasks} objectifs + ${remainingHabits} habitudes.\nFinissez ce qui compte.`;
+
+      new Notification("Life Robot — Fin de journée", { body });
+
+      const next: AppState = {
+        ...state,
+        settings: { ...state.settings, lastDailyNudgeDate: today }
+      };
+      commit(next);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, today, tasks, habits]);
+
+  // UI de chargement (après tous les hooks)
   if (!state) {
     return (
       <div className="container">
@@ -71,80 +124,60 @@ export default function App() {
     );
   }
 
-  // ✅ Fix TypeScript : à partir d’ici, s est AppState (non-null)
   const s = state;
-
-  function updateStreakIfNeeded(next: AppState) {
-    const didTask = next.tasks.some((t) => t.scheduledFor === today && !!t.completedAt);
-    const didHabit = next.habits.some((h) => (h.log[today] ?? 0) >= h.targetDaily);
-    if (didTask || didHabit) {
-      next.streakDays = { ...next.streakDays, [today]: true };
-    }
-  }
-
-  function addTask(t: Task) {
-    const next: AppState = { ...s, tasks: [t, ...s.tasks] };
-    commit(next);
-  }
 
   function toggleTask(id: string) {
     const next: AppState = {
       ...s,
-      tasks: s.tasks.map((t) => {
-        if (t.id !== id) return t;
-        const done = !!t.completedAt;
-        return { ...t, completedAt: done ? undefined : Date.now() };
-      })
+      tasks: s.tasks.map((t) =>
+        t.id === id ? { ...t, completedAt: t.completedAt ? undefined : Date.now() } : t
+      )
     };
-    updateStreakIfNeeded(next);
-    commit(next);
-  }
-
-  function deleteTask(id: string) {
-    const next: AppState = { ...s, tasks: s.tasks.filter((t) => t.id !== id) };
     commit(next);
   }
 
   function habitPlus(habitId: string) {
     const next: AppState = {
       ...s,
-      habits: s.habits.map((h) => {
-        if (h.id !== habitId) return h;
-        const cur = h.log[today] ?? 0;
-        return { ...h, log: { ...h.log, [today]: cur + 1 } };
-      })
+      habits: s.habits.map((h) => (h.id === habitId ? { ...h, countToday: h.countToday + 1 } : h))
     };
-    updateStreakIfNeeded(next);
     commit(next);
   }
 
   function habitMinus(habitId: string) {
     const next: AppState = {
       ...s,
-      habits: s.habits.map((h) => {
-        if (h.id !== habitId) return h;
-        const cur = h.log[today] ?? 0;
-        const n = Math.max(0, cur - 1);
-        return { ...h, log: { ...h.log, [today]: n } };
-      })
+      habits: s.habits.map((h) =>
+        h.id === habitId ? { ...h, countToday: Math.max(0, h.countToday - 1) } : h
+      )
     };
     commit(next);
   }
 
-  function onImport(imported: AppState) {
-    const normalized: AppState = {
-      version: 1,
-      tasks: Array.isArray(imported.tasks) ? imported.tasks : [],
-      habits: Array.isArray(imported.habits) ? imported.habits : seedHabits(),
-      streakDays: imported.streakDays ?? {}
+  function toggleNotifications(enabled: boolean) {
+    const next: AppState = {
+      ...s,
+      settings: {
+        ...s.settings,
+        notificationsEnabled: enabled,
+        ...(enabled ? {} : { lastDailyBriefDate: undefined, lastDailyNudgeDate: undefined })
+      }
     };
-    commit(ensureSeed(normalized));
+    commit(next);
   }
 
-  async function onReset() {
+  async function resetToday() {
     await resetState();
-    const fresh = ensureSeed(await getState());
-    setLocalState(fresh);
+    const fresh = buildFresh(today, s);
+    await commit(fresh);
+  }
+
+  function testNotif() {
+    if (!canNotify()) {
+      alert("Activez les notifications (permission) d’abord.");
+      return;
+    }
+    new Notification("Life Robot", { body: "Test ✅" });
   }
 
   return (
@@ -153,28 +186,18 @@ export default function App() {
 
       <div className="grid">
         <div className="grid" style={{ gridTemplateColumns: "1fr", gap: 12 }}>
-          <QuickAdd onAdd={addTask} />
-
-          <TaskList
-            title="Tâches du jour"
-            tasks={todayTasks}
-            onToggle={toggleTask}
-            onDelete={deleteTask}
-          />
-
-          <TaskList
-            title="Backlog (30 dernières)"
-            tasks={backlog}
-            onToggle={toggleTask}
-            onDelete={deleteTask}
-          />
+          <TodayBoard today={today} tasks={tasks} />
+          <TaskList title="Objectifs (aujourd’hui)" tasks={tasks} onToggle={toggleTask} />
         </div>
 
         <div className="grid" style={{ gridTemplateColumns: "1fr", gap: 12 }}>
-          <TodayBoard today={today} pinned={pinned} blocks={blocks} />
-          <Habits habits={s.habits} onHabitPlus={habitPlus} onHabitMinus={habitMinus} />
-          <Stats state={s} today={today} />
-          <Settings state={s} onImport={onImport} onReset={onReset} />
+          <Habits habits={habits} onHabitPlus={habitPlus} onHabitMinus={habitMinus} />
+          <Settings
+            state={s}
+            onToggleNotifications={toggleNotifications}
+            onResetToday={resetToday}
+            onTestNotif={testNotif}
+          />
         </div>
       </div>
     </div>

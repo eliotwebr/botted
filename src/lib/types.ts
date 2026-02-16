@@ -9,8 +9,8 @@ export type ProjectKey =
   | "JOB"
   | "ADMIN";
 
-export type TaskKind = "TASK" | "HABIT" | "BLOCK";
-export type Effort = "10s" | "2m" | "15m" | "60m" | "deep";
+export type TaskKind = "CHECK";
+export type Effort = "mini" | "30m" | "60m" | "deep";
 
 export interface Task {
   id: string;
@@ -18,9 +18,6 @@ export interface Task {
   project: ProjectKey;
   kind: TaskKind;
   effort: Effort;
-  notes?: string;
-  createdAt: number;
-  scheduledFor: string; // YYYY-MM-DD
   completedAt?: number;
   pinned?: boolean;
 }
@@ -30,12 +27,19 @@ export interface Habit {
   title: string;
   project: ProjectKey;
   targetDaily: number;
-  log: Record<string, number>; // YYYY-MM-DD -> count
+  countToday: number;
+}
+
+export interface Settings {
+  notificationsEnabled: boolean;
+  lastDailyBriefDate?: string;   // YYYY-MM-DD (9h)
+  lastDailyNudgeDate?: string;   // YYYY-MM-DD (21h)
 }
 
 export interface AppState {
   version: number;
+  lastDay: string;
   tasks: Task[];
   habits: Habit[];
-  streakDays: Record<string, true>;
+  settings: Settings;
 }

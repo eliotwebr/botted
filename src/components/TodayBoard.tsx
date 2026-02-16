@@ -1,29 +1,25 @@
 import type { Task } from "../lib/types";
 
-export default function TodayBoard(props: { today: string; pinned: Task[]; blocks: Task[] }) {
-  const donePinned = props.pinned.filter((t) => t.completedAt).length;
-  const doneBlocks = props.blocks.filter((t) => t.completedAt).length;
+export default function TodayBoard(props: { today: string; tasks: Task[] }) {
+  const done = props.tasks.filter((t) => t.completedAt).length;
+  const pillars = props.tasks.filter((t) => t.pinned);
+  const donePillars = pillars.filter((t) => t.completedAt).length;
 
   return (
     <div className="card">
       <div className="row space">
-        <h2>Aujourd’hui</h2>
+        <h2>Checklist du jour</h2>
         <span className="badge">{props.today}</span>
       </div>
 
       <div className="row" style={{ marginTop: 8 }}>
-        <span className="badge pillar">
-          Piliers: {donePinned}/{props.pinned.length}
-        </span>
-        <span className="badge block">
-          Blocs: {doneBlocks}/{props.blocks.length}
-        </span>
+        <span className="badge pillar">Piliers: {donePillars}/{pillars.length}</span>
+        <span className="badge done">Total: {done}/{props.tasks.length}</span>
       </div>
 
       <hr />
-
       <small style={{ color: "var(--muted)" }}>
-        Règle: <b>1 seul gros bloc</b> les jours de taf. Le week-end: <b>2 gros blocs</b>.
+        Reset chaque jour. Pas d’historique. Vous cochez, vous avancez.
       </small>
     </div>
   );

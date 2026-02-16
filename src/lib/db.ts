@@ -3,13 +3,14 @@ import type { AppState } from "./types";
 
 const DB_NAME = "life_robot_db";
 const STORE = "kv";
-const KEY = "state_v1";
+const KEY = "state_v2";
 
 const DEFAULT_STATE: AppState = {
-  version: 1,
+  version: 2,
+  lastDay: "",
   tasks: [],
   habits: [],
-  streakDays: {}
+  settings: { notificationsEnabled: false }
 };
 
 export async function getState(): Promise<AppState> {

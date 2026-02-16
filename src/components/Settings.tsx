@@ -1,65 +1,58 @@
-import { useRef } from "react";
+import { useState } from "react";
 import type { AppState } from "../lib/types";
 
 export default function Settings(props: {
   state: AppState;
-  onImport: (s: AppState) => void;
-  onReset: () => void;
+  onToggleNotifications: (enabled: boolean) => void;
+  onResetToday: () => void;
+  onTestNotif: () => void;
 }) {
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [perm, setPerm] = useState<NotificationPermission>(
+    typeof Notification !== "undefined" ? Notification.permission : "denied"
+  );
 
-  function exportJSON() {
-    const blob = new Blob([JSON.stringify(props.state, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `life-robot-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }
-
-  async function importJSON(file: File) {
-    const text = await file.text();
-    const parsed = JSON.parse(text);
-    if (!parsed || typeof parsed !== "object" || !("tasks" in parsed) || !("habits" in parsed)) {
-      alert("Backup invalide.");
+  async function askPerm() {
+    if (typeof Notification === "undefined") {
+      alert("Notifications non supportées sur ce navigateur.");
       return;
     }
-    props.onImport(parsed as AppState);
+    const p = await Notification.requestPermission();
+    setPerm(p);
+    if (p !== "granted") alert("Permission refusée.");
   }
 
   return (
     <div className="card">
       <div className="row space">
-        <h2>Sauvegarde</h2>
-        <small>important si tel perdu/reset</small>
+        <h2>Réglages</h2>
+        <small>autopilot</small>
       </div>
 
       <div className="row" style={{ marginTop: 8 }}>
-        <button className="primary" onClick={exportJSON}>
-          Exporter
+        <button onClick={askPerm}>Autoriser notifs</button>
+        <button onClick={props.onTestNotif}>Tester notif</button>
+      </div>
+
+      <div className="row" style={{ marginTop: 10 }}>
+        <span className="badge">Permission: {perm}</span>
+
+        <button
+          className={props.state.settings.notificationsEnabled ? "primary" : ""}
+          onClick={() => props.onToggleNotifications(!props.state.settings.notificationsEnabled)}
+          disabled={perm !== "granted"}
+          title="9h et 21h (best-effort sans serveur)"
+        >
+          {props.state.settings.notificationsEnabled ? "Notifs: ON" : "Notifs: OFF"}
         </button>
 
-        <button onClick={() => fileRef.current?.click()}>Importer</button>
-        <input
-          ref={fileRef}
-          type="file"
-          accept="application/json"
-          style={{ display: "none" }}
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) importJSON(f);
-            if (e.target) e.target.value = "";
-          }}
-        />
-
-        <button className="ghost" onClick={props.onReset} title="Efface tout">
-          Reset
+        <button className="ghost" onClick={props.onResetToday} title="Reset du jour">
+          Reset jour
         </button>
       </div>
 
       <small style={{ display: "block", marginTop: 10, color: "var(--muted)" }}>
-        Conseil: export 1×/semaine (dimanche) dans Google Drive ou sur PC.
+        Sans serveur, c’est fiable quand l’app est ouverte. Pour 100% “alarme” même app fermée →
+        on passe en APK (Capacitor).
       </small>
     </div>
   );
